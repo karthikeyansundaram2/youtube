@@ -878,6 +878,24 @@ ImprovedTube.transcriptButtonSelector = 'button[aria-label*="scrip"], button[ari
 										+ 'button[aria-label*="प्रतिलि"], button[aria-label*="प्रत"], button[aria-label*="লিপি"], button[aria-label*="bản ghi"], button[aria-label*="steno"],'
 										+ 'button[aria-label*="γραφ"], button[aria-label*="přep"], button[aria-label*="átir"], button[aria-label*="avsk"]';
 
+// Finds YouTube's "Show transcript" button. The dedicated description section is preferred, because the
+// localized aria-label fallbacks are loose ("scrip" also matches "Description"/"Show description" buttons,
+// which used to be clicked instead, so the transcript never opened and every attempt ended in an error).
+ImprovedTube.findTranscriptButton = function () {
+	var sectionButton = document.querySelector('ytd-video-description-transcript-section-renderer button');
+	if (sectionButton) {
+		return sectionButton;
+	}
+	var candidates = document.querySelectorAll(ImprovedTube.transcriptButtonSelector);
+	for (var i = 0; i < candidates.length; i++) {
+		var label = (candidates[i].getAttribute('aria-label') || '').toLowerCase();
+		if (label.indexOf('descrip') === -1 && label.indexOf('beschreib') === -1 && !candidates[i].closest('#movie_player, ytd-comments, #related')) {
+			return candidates[i];
+		}
+	}
+	return null;
+};
+
 ImprovedTube.copyTranscript = function (svg, button) {
 	try {
 		svg.style.opacity = '1';
@@ -905,19 +923,24 @@ ImprovedTube.copyTranscript = function (svg, button) {
 			}
 		}
 		var transcriptButtonSelector = ImprovedTube.transcriptButtonSelector;
-		var transcriptButton = document.querySelector(transcriptButtonSelector) || document.querySelector('ytd-video-description-transcript-section-renderer button');
+		var transcriptButton = ImprovedTube.findTranscriptButton();
 
 		if (!transcriptButton) {
 			var moreActionsButton = document.querySelector('#description ytd-text-inline-expander #expand, #description tp-yt-paper-button#expand');
 			if (moreActionsButton && !moreActionsButton.hasAttribute('hidden')) {
 				moreActionsButton.click();
 				setTimeout(function () {
-					transcriptButton = document.querySelector(transcriptButtonSelector) || 	document.querySelector('ytd-video-description-transcript-section-renderer button');
+					transcriptButton = ImprovedTube.findTranscriptButton();
 					if (transcriptButton) {
 						transcriptButton.click();
 						ImprovedTube.waitForTranscriptAndCopy(svg, button);
 					} else {
-						throw new Error('Transcript button not found');
+						console.error('ImprovedTube: Transcript button not found');
+						button.dataset.tooltip = 'TranscriptError';
+						setTimeout(function () {
+							button.dataset.tooltip = 'CopyTranscript';
+							svg.style.opacity = '.5';
+						}, 2000);
 					}
 				}, 500);
 				return;
@@ -941,14 +964,15 @@ ImprovedTube.copyTranscript = function (svg, button) {
 
 ImprovedTube.waitForTranscriptAndCopy = function (svg, button) {
 	var attempts = 0;
-	var maxAttempts = 20;
+	var maxAttempts = 40;
 
 	var checkInterval = setInterval(function () {
 		attempts++;
 
 		var transcriptSegments = document.querySelectorAll('ytd-transcript-segment-renderer, transcript-segment-view-model');
 
-		if (transcriptSegments.length > 0) {
+		// the panel renders its segment elements before their text is filled in, so keep waiting until there is text
+		if (transcriptSegments.length > 0 && ImprovedTube.readTranscriptSegments().length > 0) {
 			clearInterval(checkInterval);
 
 			var transcriptText = '';
@@ -971,8 +995,6 @@ ImprovedTube.waitForTranscriptAndCopy = function (svg, button) {
 					// Close transcript panel
 					ImprovedTube.closeTranscriptPanel();
 				}, 1000);
-			} else {
-				throw new Error('Transcript is empty');
 			}
 		} else if (attempts >= maxAttempts) {
 			clearInterval(checkInterval);
@@ -1030,9 +1052,7 @@ ImprovedTube.getTranscriptSegments = function (onReady, onError) {
 		return;
 	}
 
-	var findTranscriptButton = function () {
-		return document.querySelector(ImprovedTube.transcriptButtonSelector) || document.querySelector('ytd-video-description-transcript-section-renderer button');
-	};
+	var findTranscriptButton = ImprovedTube.findTranscriptButton;
 	var waitForSegments = function () {
 		var attempts = 0;
 		var checkInterval = setInterval(function () {
@@ -1041,7 +1061,7 @@ ImprovedTube.getTranscriptSegments = function (onReady, onError) {
 			if (found.length > 0) {
 				clearInterval(checkInterval);
 				onReady(found, true);
-			} else if (attempts >= 20) {
+			} else if (attempts >= 40) {
 				clearInterval(checkInterval);
 				onError();
 			}
