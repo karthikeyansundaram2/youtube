@@ -3288,15 +3288,29 @@ ImprovedTube.redirectShortsToWatch = function () {
         return;
     }
     const currentPath = window.location.pathname;
-    if (currentPath.startsWith('/shorts/')) {
-        const videoId = currentPath.substring('/shorts/'.length);
-        if (videoId) {
-            const newUrl = `${window.location.origin}/watch?v=${videoId}${window.location.search}`;
-            if (window.location.href !== newUrl) {
-                console.log(`ImprovedTube: Redirecting Shorts to Watch: ${window.location.href} -> ${newUrl}`);
-                window.location.replace(newUrl);
-            }
+    if (!currentPath.startsWith('/shorts/')) {
+        return;
+    }
+    const videoId = currentPath.substring('/shorts/'.length).split('/')[0];
+    if (!videoId) {
+        return;
+    }
+    // YouTube may redirect /watch?v=ID back to /shorts/ID server-side (per account, #4540).
+    // Remember recent redirect attempts so we don't end up in an endless reload loop.
+    const guardKey = 'it-shorts-redirect-' + videoId;
+    try {
+        const lastAttempt = Number(sessionStorage.getItem(guardKey));
+        if (lastAttempt && Date.now() - lastAttempt < 30000) {
+            console.log('ImprovedTube: YouTube redirected the watch page back to Shorts; not redirecting again.');
+            return;
         }
+        sessionStorage.setItem(guardKey, String(Date.now()));
+    } catch (e) {}
+    const search = window.location.search.replace(/^\?/, '');
+    const newUrl = `${window.location.origin}/watch?v=${videoId}${search ? '&' + search : ''}`;
+    if (window.location.href !== newUrl) {
+        console.log(`ImprovedTube: Redirecting Shorts to Watch: ${window.location.href} -> ${newUrl}`);
+        window.location.replace(newUrl);
     }
 };
 
