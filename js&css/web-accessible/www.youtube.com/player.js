@@ -3288,15 +3288,58 @@ ImprovedTube.redirectShortsToWatch = function () {
         return;
     }
     const currentPath = window.location.pathname;
-    if (currentPath.startsWith('/shorts/')) {
-        const videoId = currentPath.substring('/shorts/'.length);
-        if (videoId) {
-            const newUrl = `${window.location.origin}/watch?v=${videoId}${window.location.search}`;
-            if (window.location.href !== newUrl) {
-                console.log(`ImprovedTube: Redirecting Shorts to Watch: ${window.location.href} -> ${newUrl}`);
-                window.location.replace(newUrl);
+    if (!currentPath.startsWith('/shorts/')) {
+        return;
+    }
+    const videoId = currentPath.substring('/shorts/'.length).split('/')[0];
+    if (!videoId) {
+        return;
+    }
+
+    /* YouTube may now answer /watch?v=<id> with a server-side 303 back to /shorts/<id>
+       (per-account experiment, see #4540). A hard reload would then loop forever, so
+       remember recent attempts and give up instead of reloading again. */
+    const key = 'it-shorts-redirect-' + videoId;
+    let attempts = [];
+    try {
+        attempts = JSON.parse(sessionStorage.getItem(key) || '[]').filter(t => Date.now() - t < 15000);
+    } catch (e) { attempts = []; }
+    if (attempts.length >= 2) {
+        console.log('ImprovedTube: YouTube keeps redirecting ' + videoId + ' back to /shorts/, not redirecting again.');
+        return;
+    }
+    attempts.push(Date.now());
+    try { sessionStorage.setItem(key, JSON.stringify(attempts)); } catch (e) {}
+
+    const watchPath = '/watch?v=' + videoId + window.location.search.replace(/^\?/, '&');
+    const app = document.querySelector('ytd-app');
+
+    /* First try YouTube's own in-page (SPA) navigation: it loads the video through the
+       internal API instead of a GET /watch request, which avoids the server 303. */
+    if (attempts.length === 1 && app) {
+        console.log('ImprovedTube: Redirecting Shorts to Watch (in-page): ' + watchPath);
+        app.dispatchEvent(new CustomEvent('yt-navigate', {
+            bubbles: true,
+            detail: {
+                endpoint: {
+                    commandMetadata: {
+                        webCommandMetadata: {
+                            url: watchPath,
+                            webPageType: 'WEB_PAGE_TYPE_WATCH',
+                            rootVe: 3832
+                        }
+                    },
+                    watchEndpoint: { videoId: videoId }
+                }
             }
-        }
+        }));
+        return;
+    }
+
+    const newUrl = window.location.origin + watchPath;
+    if (window.location.href !== newUrl) {
+        console.log('ImprovedTube: Redirecting Shorts to Watch: ' + window.location.href + ' -> ' + newUrl);
+        window.location.replace(newUrl);
     }
 };
 
